@@ -664,6 +664,56 @@ complete -C 'rea inspect-byte-ent'
   },
 );
 
+workspaceCliTest.skipIf(process.platform === "win32")(
+  "falls back to filenames in Zsh without mixing them into explicit candidates",
+  async ({ processes, workspace, skip }) => {
+    try {
+      const version = await processes.run("zsh", ["--version"]);
+      expect(version.exitCode, version.stderr).toBe(0);
+    } catch (cause) {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+        skip("Zsh is not installed");
+      throw cause;
+    }
+
+    const result = await processes.run(
+      "zsh",
+      [
+        "-f",
+        "-c",
+        `
+rea() { "$REA_TEST_NODE" "$REA_TEST_DISPATCHER" "$@"; }
+compdef() { :; }
+_describe() { print -r -- "describe=\${(j:|:)completions}"; }
+_files() { print -r -- "files=\${words[CURRENT]}"; }
+eval "$(rea completions zsh)" || exit 1
+words=(rea inspect-byte-entropy sam); CURRENT=3; _incur_complete_rea
+words=(rea inspect-byte-entropy --format y); CURRENT=4; _incur_complete_rea
+words=(rea inspect-byte-ent); CURRENT=2; _incur_complete_rea
+words=(rea inspect-byte-entropy --zzz); CURRENT=3; _incur_complete_rea
+`,
+      ],
+      {
+        cwd: workspace.root,
+        env: {
+          ...process.env,
+          ...workspace.environment,
+          REA_LOG_LEVEL: "silent",
+          REA_TEST_NODE: process.execPath,
+          REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
+        },
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    const lines = result.stdout.trimEnd().split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe("files=sam");
+    expect(lines[1]).toBe("describe=yaml");
+    expect(lines[2]).toMatch(/^describe=inspect-byte-entropy/);
+  },
+);
+
 it("defaults an omitted cursor to the last word and rejects malformed indices", () => {
   const words = ["rea", "mcp", "d"];
   const invoke = (input: string[], cursor?: string) => {
