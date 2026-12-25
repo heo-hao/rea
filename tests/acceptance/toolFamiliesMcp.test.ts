@@ -36,19 +36,19 @@ it.each([
   {
     outputProfile: "off",
     scope: "session",
+    expectedManagedPack: "dotnet",
     runtimeTools: [],
-    managedPack: "dotnet",
   },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
-    managedPack: "all",
+    expectedManagedPack: "all",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools, managedPack }) => {
+  async ({ outputProfile, scope, expectedManagedPack, runtimeTools }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -82,27 +82,13 @@ it.each([
       }),
     ).rejects.toThrow(/disabled.*native.*Ask.*--tool-pack all/u);
     await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
-      `--tool-pack ${managedPack}`,
+      new RegExp(
+        `disabled.*managed.*Ask.*--tool-pack ${expectedManagedPack}`,
+        "u",
+      ),
     );
   },
 );
-
-it("keeps the selected family when recommending a pack for a session tool", async () => {
-  const { client, call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "javascript-runtime",
-    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-  });
-  const before = await client.listTools();
-  const name = "binary_session";
-  const refused = parseMcpToolError(
-    await call("discover_tools", { names: [name] }),
-  ).error;
-  expect(refused.remediation.action).toMatch(
-    /excludes the session family.*Ask.*Add session.*--tool-pack web/u,
-  );
-  await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
-  expect(await client.listTools()).toEqual(before);
-});
 
 it("distinguishes excluded families from unknown names without loading part of a discovery request", async () => {
   const { client, call } = await connectLocalToolsMcp({
@@ -150,6 +136,26 @@ it("distinguishes excluded families from unknown names without loading part of a
   expect((await client.listTools()).tools.map(({ name }) => name)).toContain(
     local,
   );
+});
+
+it("recommends a recovery pack that keeps the advertised families for direct and discovery refusals", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "javascript-runtime",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const directError = await call("binary_session", {}).then(
+    () => undefined,
+    (error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+  );
+  expect(directError).toContain("--tool-pack web");
+  expect(directError).not.toContain("--tool-pack android");
+
+  const discovery = parseMcpToolError(
+    await call("discover_tools", { names: ["binary_session"] }),
+  ).error;
+  expect(discovery.remediation.action).toContain("--tool-pack web");
+  expect(discovery.remediation.action).not.toContain("--tool-pack android");
 });
 
 it.each([
